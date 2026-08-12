@@ -1,0 +1,1265 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>মিল হিসাব খাতা</title>
+<meta name="theme-color" content="#E9EFE3" />
+<link rel="manifest" href="manifest.json" />
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { margin: 0; }
+
+@import url('https://fonts.googleapis.com/css2?family=Tiro+Bangla&family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap');
+.f-display{font-family:'Tiro Bangla',serif;}
+.f-body{font-family:'Hind Siliguri',sans-serif;}
+.f-mono{font-family:'JetBrains Mono',monospace;}
+.ledger-bg{
+  background-color:#E9EFE3;
+  background-image: repeating-linear-gradient(#E9EFE3, #E9EFE3 27px, #C9D3BE 28px);
+}
+.stamp{
+  display:inline-block; transform:rotate(-4deg); border:2px solid currentColor;
+  border-radius:6px; padding:2px 8px; font-family:'JetBrains Mono',monospace;
+  font-size:11px; font-weight:700; letter-spacing:0.05em; opacity:0.9;
+}
+.scrollbar-none::-webkit-scrollbar{display:none;}
+
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect } = React;
+
+/* ---- emoji-based icon shims (replace lucide-react, no build step needed) ---- */
+function mkIcon(glyph) {
+  return function Icon({ size = 16, color, className = "" }) {
+    return <span className={className} style={{ fontSize: size, lineHeight: 1, color, display: "inline-block" }}>{glyph}</span>;
+  };
+}
+const Home = mkIcon("🏠"), Users = mkIcon("👥"), ShoppingCart = mkIcon("🛒"), Utensils = mkIcon("🍚"),
+  Wallet = mkIcon("💰"), FileText = mkIcon("📊"), Settings = mkIcon("⚙️"), Plus = mkIcon("➕"),
+  Check = mkIcon("✅"), X = mkIcon("❌"), LogOut = mkIcon("🚪"), ChevronRight = mkIcon("›"),
+  ChevronLeft = mkIcon("‹"), Lock = mkIcon("🔒"), Unlock = mkIcon("🔓"), Download = mkIcon("⬇️"),
+  Upload = mkIcon("⬆️"), Search = mkIcon("🔍"), Edit2 = mkIcon("✏️"), Trash2 = mkIcon("🗑️"),
+  UserPlus = mkIcon("➕"), ShieldCheck = mkIcon("🛡️"), Clock = mkIcon("🕐"), ArrowLeft = mkIcon("←"),
+  Printer = mkIcon("🖨️"), HistoryIcon = mkIcon("📚"), ClipboardList = mkIcon("📋"),
+  KeyRound = mkIcon("🔑"), AlertCircle = mkIcon("⚠️");
+
+/* ---- APK-friendly storage: replaces Claude Artifact's window.storage with localStorage ---- */
+window.storage = {
+  async get(key) {
+    const v = localStorage.getItem(key);
+    if (v === null) throw new Error("not found");
+    return { key, value: v };
+  },
+  async set(key, value) {
+    localStorage.setItem(key, value);
+    return { key, value };
+  },
+  async delete(key) {
+    localStorage.removeItem(key);
+    return { key, deleted: true };
+  },
+  async list(prefix) {
+    const keys = Object.keys(localStorage).filter((k) => !prefix || k.startsWith(prefix));
+    return { keys };
+  },
+};
+
+
+/* ---------------- palette / tokens ---------------- */
+const C = {
+  paper: "#E9EFE3",
+  paperDeep: "#DCE6D2",
+  card: "#FDFDF8",
+  ink: "#20301F",
+  inkSoft: "#4B5D46",
+  margin: "#A63D40",
+  brass: "#93762E",
+  green: "#2F6B4F",
+  red: "#A63D40",
+  amber: "#B9832F",
+  line: "#C9D3BE",
+};
+
+const FONTS = `
+@import url('https://fonts.googleapis.com/css2?family=Tiro+Bangla&family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap');
+.f-display{font-family:'Tiro Bangla',serif;}
+.f-body{font-family:'Hind Siliguri',sans-serif;}
+.f-mono{font-family:'JetBrains Mono',monospace;}
+.ledger-bg{
+  background-color:${C.paper};
+  background-image: repeating-linear-gradient(${C.paper}, ${C.paper} 27px, ${C.line} 28px);
+}
+.stamp{
+  display:inline-block; transform:rotate(-4deg); border:2px solid currentColor;
+  border-radius:6px; padding:2px 8px; font-family:'JetBrains Mono',monospace;
+  font-size:11px; font-weight:700; letter-spacing:0.05em; opacity:0.9;
+}
+.scrollbar-none::-webkit-scrollbar{display:none;}
+`;
+
+/* ---------------- helpers ---------------- */
+const todayStr = () => new Date().toISOString().slice(0, 10);
+const monthKey = (d) => (d || todayStr()).slice(0, 7);
+const genId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const bnDate = (d) => {
+  if (!d) return "";
+  const months = ["জানু", "ফেব্রু", "মার্চ", "এপ্রিল", "মে", "জুন", "জুলাই", "আগস্ট", "সেপ্ট", "অক্টো", "নভে", "ডিসে"];
+  const dt = new Date(d + "T00:00:00");
+  return `${dt.getDate()} ${months[dt.getMonth()]} ${dt.getFullYear()}`;
+};
+const money = (n) => "৳" + (Math.round((n || 0) * 100) / 100).toLocaleString("en-IN");
+
+const emptyData = () => ({
+  superAdmin: null,
+  borders: [],
+  managers: [],
+  markets: [],
+  meals: [],
+  payments: [],
+  auditLogs: [],
+  lockedMonths: [],
+});
+
+/* ---------------- small UI atoms ---------------- */
+function Card({ children, style, className = "" }) {
+  return (
+    <div
+      className={`rounded-2xl shadow-sm ${className}`}
+      style={{ background: C.card, border: `1px solid ${C.line}`, ...style }}
+    >
+      {children}
+    </div>
+  );
+}
+function Btn({ children, onClick, variant = "primary", className = "", type = "button", disabled }) {
+  const base = "px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition active:scale-95 disabled:opacity-40 disabled:active:scale-100";
+  const styles = {
+    primary: { background: C.green, color: "#fff" },
+    danger: { background: C.red, color: "#fff" },
+    ghost: { background: "transparent", color: C.ink, border: `1.5px solid ${C.line}` },
+    brass: { background: C.brass, color: "#fff" },
+  };
+  return (
+    <button type={type} disabled={disabled} onClick={onClick} className={`${base} ${className} f-body`} style={styles[variant]}>
+      {children}
+    </button>
+  );
+}
+function Field({ label, ...props }) {
+  return (
+    <label className="block mb-3">
+      <span className="text-xs font-semibold f-body" style={{ color: C.inkSoft }}>{label}</span>
+      <input
+        {...props}
+        className="w-full mt-1 px-3 py-2.5 rounded-lg outline-none f-body text-sm"
+        style={{ background: "#fff", border: `1.5px solid ${C.line}`, color: C.ink }}
+      />
+    </label>
+  );
+}
+function Select({ label, children, ...props }) {
+  return (
+    <label className="block mb-3">
+      <span className="text-xs font-semibold f-body" style={{ color: C.inkSoft }}>{label}</span>
+      <select {...props} className="w-full mt-1 px-3 py-2.5 rounded-lg outline-none f-body text-sm" style={{ background: "#fff", border: `1.5px solid ${C.line}`, color: C.ink }}>
+        {children}
+      </select>
+    </label>
+  );
+}
+function Stamp({ text, color }) {
+  return <span className="stamp" style={{ color }}>{text}</span>;
+}
+function Header({ title, subtitle, onBack, right }) {
+  return (
+    <div className="flex items-center justify-between px-4 pt-5 pb-3">
+      <div className="flex items-center gap-2">
+        {onBack && (
+          <button onClick={onBack} className="p-1.5 rounded-full" style={{ background: "#fff", border: `1px solid ${C.line}` }}>
+            <ArrowLeft size={16} color={C.ink} />
+          </button>
+        )}
+        <div>
+          <h1 className="f-display text-xl font-bold" style={{ color: C.ink }}>{title}</h1>
+          {subtitle && <p className="text-xs f-body" style={{ color: C.inkSoft }}>{subtitle}</p>}
+        </div>
+      </div>
+      {right}
+    </div>
+  );
+}
+function StatCard({ icon: Icon, label, value, color }) {
+  return (
+    <Card className="p-3 flex flex-col gap-1">
+      <div className="flex items-center gap-1.5">
+        <Icon size={14} color={color || C.brass} />
+        <span className="text-[11px] f-body font-semibold" style={{ color: C.inkSoft }}>{label}</span>
+      </div>
+      <span className="f-mono text-lg font-bold" style={{ color: color || C.ink }}>{value}</span>
+    </Card>
+  );
+}
+function Empty({ text }) {
+  return (
+    <div className="text-center py-10 f-body text-sm" style={{ color: C.inkSoft }}>
+      <ClipboardList size={28} className="mx-auto mb-2" color={C.line} />
+      {text}
+    </div>
+  );
+}
+function TabStrip({ tabs, active, onChange }) {
+  return (
+    <div className="flex gap-2 overflow-x-auto scrollbar-none px-4 pb-2">
+      {tabs.map((t) => (
+        <button
+          key={t.key}
+          onClick={() => onChange(t.key)}
+          className="flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold whitespace-nowrap f-body transition"
+          style={active === t.key ? { background: C.ink, color: "#fff" } : { background: "#fff", color: C.inkSoft, border: `1px solid ${C.line}` }}
+        >
+          <t.icon size={13} /> {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ---------------- computation helpers ---------------- */
+function activeManager(data) {
+  return data.managers.find((m) => m.status === "active") || null;
+}
+function mgrMarkets(data, mid) { return data.markets.filter((x) => x.managerId === mid); }
+function mgrMeals(data, mid) { return data.meals.filter((x) => x.managerId === mid); }
+function mealCount(m) { return (m.breakfast ? 1 : 0) + (m.lunch ? 1 : 0) + (m.dinner ? 1 : 0); }
+function totalMarketAmt(list) { return list.reduce((s, x) => s + Number(x.amount || 0), 0); }
+function totalMealsCount(list) { return list.reduce((s, x) => s + mealCount(x), 0); }
+function rateFor(data, mid) {
+  const mk = totalMarketAmt(mgrMarkets(data, mid));
+  const ml = totalMealsCount(mgrMeals(data, mid));
+  return ml > 0 ? mk / ml : 0;
+}
+function borderTotals(data, borderId) {
+  const per = {};
+  data.managers.forEach((m) => {
+    const meals = mgrMeals(data, m.id).filter((x) => x.borderId === borderId);
+    const cnt = totalMealsCount(meals);
+    const rate = rateFor(data, m.id);
+    const paid = data.payments.filter((p) => p.borderId === borderId && p.managerId === m.id).reduce((s, p) => s + Number(p.amount || 0), 0);
+    per[m.id] = { manager: m, mealCount: cnt, rate, cost: cnt * rate, paid, balance: paid - cnt * rate };
+  });
+  const totalMeal = Object.values(per).reduce((s, x) => s + x.mealCount, 0);
+  const totalCost = Object.values(per).reduce((s, x) => s + x.cost, 0);
+  const totalPaid = Object.values(per).reduce((s, x) => s + x.paid, 0);
+  const today = data.meals.find((x) => x.borderId === borderId && x.date === todayStr());
+  return { per, totalMeal, totalCost, totalPaid, balance: totalPaid - totalCost, today: today || { breakfast: 0, lunch: 0, dinner: 0 } };
+}
+function monthKeyNow() { return monthKey(todayStr()); }
+
+/* ================= APP ROOT ================= */
+function MessApp() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState(null); // {role, id}
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await window.storage.get("mess-data", true);
+        setData(r && r.value ? JSON.parse(r.value) : emptyData());
+      } catch {
+        setData(emptyData());
+      }
+      setLoading(false);
+    })();
+  }, []);
+
+  async function persist(next) {
+    setData(next);
+    try {
+      await window.storage.set("mess-data", JSON.stringify(next), true);
+    } catch (e) {
+      setErr("সংরক্ষণে সমস্যা হয়েছে, আবার চেষ্টা করুন।");
+    }
+  }
+  function audit(next, user, action, detail = "") {
+    next.auditLogs = [{ id: genId("log"), user, action, detail, ts: new Date().toISOString() }, ...next.auditLogs].slice(0, 300);
+    return next;
+  }
+
+  if (loading || !data) {
+    return (
+      <div className="min-h-screen flex items-center justify-center ledger-bg">
+        <p className="f-display text-lg" style={{ color: C.ink }}>মিল হিসাব খাতা লোড হচ্ছে…</p>
+      </div>
+    );
+  }
+
+  if (!data.superAdmin) {
+    return <SetupSuperAdmin data={data} persist={persist} audit={audit} />;
+  }
+
+  if (!session) {
+    return <LoginScreen data={data} persist={persist} audit={audit} onLogin={setSession} />;
+  }
+
+  if (session.role === "border") {
+    const border = data.borders.find((b) => b.id === session.id);
+    if (!border) { setSession(null); return null; }
+    return <BorderApp data={data} persist={persist} audit={audit} border={border} onLogout={() => setSession(null)} />;
+  }
+  if (session.role === "manager") {
+    const manager = data.managers.find((m) => m.id === session.id);
+    if (!manager) { setSession(null); return null; }
+    return <ManagerApp data={data} persist={persist} audit={audit} manager={manager} onLogout={() => setSession(null)} />;
+  }
+  if (session.role === "admin") {
+    return <SuperAdminApp data={data} persist={persist} audit={audit} onLogout={() => setSession(null)} />;
+  }
+  return null;
+}
+
+/* ================= SETUP SUPER ADMIN ================= */
+function SetupSuperAdmin({ data, persist, audit }) {
+  const [form, setForm] = useState({ name: "", id: "", pin: "" });
+  const [error, setError] = useState("");
+  function submit() {
+    if (!form.name || !form.id || form.pin.length < 4) { setError("সব ঘর পূরণ করুন, PIN কমপক্ষে ৪ ডিজিট।"); return; }
+    let next = { ...data, superAdmin: { name: form.name, id: form.id, pin: form.pin } };
+    next = audit(next, form.name, "Super Admin তৈরি", "প্রাথমিক সেটআপ");
+    persist(next);
+  }
+  return (
+    <div className="min-h-screen ledger-bg flex items-center justify-center p-5">
+      <style>{FONTS}</style>
+      <div className="w-full max-w-sm">
+        <div className="text-center mb-6">
+          <div className="mx-auto mb-3 w-14 h-14 rounded-2xl flex items-center justify-center" style={{ background: C.brass }}>
+            <ShieldCheck color="#fff" size={26} />
+          </div>
+          <h1 className="f-display text-2xl font-bold" style={{ color: C.ink }}>মিল হিসাব খাতা</h1>
+          <p className="text-xs f-body mt-1" style={{ color: C.inkSoft }}>প্রথমবার শুরু — Super Admin একাউন্ট তৈরি করুন</p>
+        </div>
+        <Card className="p-5" style={{ borderLeft: `4px solid ${C.margin}` }}>
+          <Field label="আপনার নাম" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="যেমন: হারুনুর রশিদ" />
+          <Field label="Admin ID" value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} placeholder="যেমন: admin01" />
+          <Field label="PIN (কমপক্ষে ৪ ডিজিট)" type="password" value={form.pin} onChange={(e) => setForm({ ...form, pin: e.target.value })} placeholder="••••" />
+          {error && <p className="text-xs f-body mb-2" style={{ color: C.red }}>{error}</p>}
+          <Btn className="w-full mt-1" onClick={submit}><ShieldCheck size={16} /> Super Admin তৈরি করুন</Btn>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+/* ================= LOGIN ================= */
+function LoginScreen({ data, persist, audit, onLogin }) {
+  const [role, setRole] = useState("border");
+  const [registering, setRegistering] = useState(false);
+  const [form, setForm] = useState({ a: "", b: "" });
+  const [error, setError] = useState("");
+
+  function doLogin() {
+    setError("");
+    if (role === "border") {
+      const b = data.borders.find((x) => x.phone === form.a && x.pin === form.b);
+      if (!b) return setError("মোবাইল নম্বর বা PIN সঠিক নয়।");
+      if (b.status === "pending") return setError("আপনার Registration এখনো অনুমোদিত হয়নি।");
+      if (b.status === "rejected") return setError("আপনার Registration বাতিল হয়েছে।");
+      if (b.status === "inactive") return setError("আপনার একাউন্ট নিষ্ক্রিয় করা হয়েছে।");
+      onLogin({ role: "border", id: b.id });
+    } else if (role === "manager") {
+      const m = data.managers.find((x) => x.managerId === form.a && x.pin === form.b);
+      if (!m) return setError("Manager ID বা PIN সঠিক নয়।");
+      if (m.status === "inactive") return setError("এই Manager একাউন্ট নিষ্ক্রিয়।");
+      onLogin({ role: "manager", id: m.id });
+    } else {
+      const sa = data.superAdmin;
+      if (sa.id === form.a && sa.pin === form.b) onLogin({ role: "admin", id: "admin" });
+      else setError("Admin ID বা PIN সঠিক নয়।");
+    }
+  }
+
+  if (registering) {
+    return <BorderRegister data={data} persist={persist} audit={audit} onDone={() => setRegistering(false)} />;
+  }
+
+  const roleMeta = {
+    border: { label: "মোবাইল নম্বর", ph1: "01xxxxxxxxx", label2: "PIN", icon: Users },
+    manager: { label: "Manager ID", ph1: "যেমন: mgr01", label2: "PIN", icon: Wallet },
+    admin: { label: "Admin ID", ph1: "যেমন: admin01", label2: "PIN", icon: ShieldCheck },
+  }[role];
+
+  return (
+    <div className="min-h-screen ledger-bg flex flex-col items-center justify-center p-5">
+      <style>{FONTS}</style>
+      <div className="w-full max-w-sm">
+        <div className="text-center mb-6">
+          <div className="inline-block px-3 py-1 rounded mb-2" style={{ borderLeft: `4px solid ${C.margin}`, background: C.card }}>
+            <span className="stamp" style={{ color: C.brass }}>খাতা</span>
+          </div>
+          <h1 className="f-display text-3xl font-bold" style={{ color: C.ink }}>মিল হিসাব খাতা</h1>
+          <p className="text-xs f-body mt-1" style={{ color: C.inkSoft }}>সহজে মিল, বাজার ও হিসাব পরিচালনা করুন</p>
+        </div>
+
+        <div className="flex rounded-xl overflow-hidden mb-4" style={{ border: `1.5px solid ${C.line}` }}>
+          {[["border", "Border"], ["manager", "Manager"], ["admin", "Admin"]].map(([k, l]) => (
+            <button key={k} onClick={() => { setRole(k); setError(""); }} className="flex-1 py-2.5 text-sm font-semibold f-body"
+              style={role === k ? { background: C.ink, color: "#fff" } : { background: "#fff", color: C.inkSoft }}>
+              {l}
+            </button>
+          ))}
+        </div>
+
+        <Card className="p-5" style={{ borderLeft: `4px solid ${C.margin}` }}>
+          <Field label={roleMeta.label} value={form.a} onChange={(e) => setForm({ ...form, a: e.target.value })} placeholder={roleMeta.ph1} />
+          <Field label={roleMeta.label2} type="password" value={form.b} onChange={(e) => setForm({ ...form, b: e.target.value })} placeholder="••••" />
+          {error && <p className="text-xs f-body mb-3 flex items-center gap-1" style={{ color: C.red }}><AlertCircle size={13} />{error}</p>}
+          <Btn className="w-full" onClick={doLogin}><KeyRound size={16} /> Login</Btn>
+        </Card>
+
+        {role === "border" && (
+          <button onClick={() => setRegistering(true)} className="w-full text-center mt-4 text-xs f-body font-semibold" style={{ color: C.brass }}>
+            নতুন Border? এখানে Registration করুন →
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function BorderRegister({ data, persist, audit, onDone }) {
+  const [form, setForm] = useState({ name: "", phone: "", room: "", pin: "" });
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  function submit() {
+    if (!form.name || !form.phone || !form.room || form.pin.length < 4) { setError("সব ঘর পূরণ করুন, PIN কমপক্ষে ৪ ডিজিট।"); return; }
+    if (data.borders.some((b) => b.phone === form.phone)) { setError("এই মোবাইল নম্বর দিয়ে আগেই Registration করা হয়েছে।"); return; }
+    const border = { id: genId("bd"), name: form.name, phone: form.phone, room: form.room, pin: form.pin, status: "pending", createdAt: todayStr() };
+    let next = { ...data, borders: [...data.borders, border] };
+    next = audit(next, form.name, "Border Registration", `${form.name} (রুম ${form.room})`);
+    persist(next);
+    setDone(true);
+  }
+  if (done) {
+    return (
+      <div className="min-h-screen ledger-bg flex items-center justify-center p-5">
+        <style>{FONTS}</style>
+        <Card className="p-6 text-center max-w-sm w-full">
+          <Stamp text="PENDING" color={C.amber} />
+          <p className="f-body text-sm mt-3" style={{ color: C.ink }}>আপনার Registration জমা হয়েছে। Manager অনুমোদন করলে আপনি Login করতে পারবেন।</p>
+          <Btn className="w-full mt-4" onClick={onDone}>ঠিক আছে</Btn>
+        </Card>
+      </div>
+    );
+  }
+  return (
+    <div className="min-h-screen ledger-bg flex items-center justify-center p-5">
+      <style>{FONTS}</style>
+      <div className="w-full max-w-sm">
+        <Header title="Border Registration" onBack={onDone} />
+        <Card className="p-5" style={{ borderLeft: `4px solid ${C.margin}` }}>
+          <Field label="পূর্ণ নাম" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Field label="মোবাইল নম্বর" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="01xxxxxxxxx" />
+          <Field label="রুম নম্বর" value={form.room} onChange={(e) => setForm({ ...form, room: e.target.value })} />
+          <Field label="PIN (কমপক্ষে ৪ ডিজিট)" type="password" value={form.pin} onChange={(e) => setForm({ ...form, pin: e.target.value })} />
+          {error && <p className="text-xs f-body mb-2" style={{ color: C.red }}>{error}</p>}
+          <Btn className="w-full mt-1" onClick={submit}><UserPlus size={16} /> Registration সম্পন্ন করুন</Btn>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+/* ================= SHELL (shared page frame) ================= */
+function Shell({ children, roleLabel, name, onLogout }) {
+  return (
+    <div className="min-h-screen ledger-bg pb-6" style={{ position: "relative" }}>
+      <style>{FONTS}</style>
+      <div style={{ position: "fixed", top: 0, bottom: 0, left: "max(0px, calc(50% - 240px))", width: 3, background: C.margin, opacity: 0.5, zIndex: 0 }} />
+      <div className="max-w-md mx-auto relative" style={{ zIndex: 1 }}>
+        <div className="flex items-center justify-between px-4 pt-4">
+          <div>
+            <p className="f-display text-lg font-bold" style={{ color: C.ink }}>মিল হিসাব খাতা</p>
+            <p className="text-[11px] f-body" style={{ color: C.inkSoft }}>{roleLabel} · {name}</p>
+          </div>
+          <button onClick={onLogout} className="p-2 rounded-full" style={{ background: C.card, border: `1px solid ${C.line}` }}>
+            <LogOut size={15} color={C.red} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/* ================= BORDER APP ================= */
+function BorderApp({ data, persist, audit, border, onLogout }) {
+  const [tab, setTab] = useState("home");
+  const totals = borderTotals(data, border.id);
+  const mgr = activeManager(data);
+
+  function changePin(newPin) {
+    if (newPin.length < 4) return;
+    const next = { ...data, borders: data.borders.map((b) => (b.id === border.id ? { ...b, pin: newPin } : b)) };
+    persist(audit(next, border.name, "PIN পরিবর্তন", ""));
+  }
+
+  return (
+    <Shell roleLabel="Border" name={border.name} onLogout={onLogout}>
+      <div className="pb-20">
+        {tab === "home" && (
+          <div className="px-4 pt-4">
+            <p className="f-body text-sm mb-3" style={{ color: C.ink }}>স্বাগতম, <b>{border.name}</b> 👋</p>
+            <div className="grid grid-cols-2 gap-3 mb-3">
+              <StatCard icon={Utensils} label="মোট মিল" value={totals.totalMeal} />
+              <StatCard icon={Wallet} label="মোট মিল খরচ" value={money(totals.totalCost)} />
+              <StatCard icon={ShoppingCart} label="মোট জমা" value={money(totals.totalPaid)} color={C.green} />
+              <StatCard icon={totals.balance >= 0 ? Check : X} label={totals.balance >= 0 ? "পাওনা" : "বাকি"} value={money(Math.abs(totals.balance))} color={totals.balance >= 0 ? C.green : C.red} />
+            </div>
+            <Card className="p-4 mb-3" style={{ borderLeft: `4px solid ${C.brass}` }}>
+              <p className="text-xs font-semibold f-body mb-2" style={{ color: C.inkSoft }}>আজকের মিল ({bnDate(todayStr())})</p>
+              <div className="flex gap-2">
+                {[["সকাল", totals.today.breakfast], ["দুপুর", totals.today.lunch], ["রাত", totals.today.dinner]].map(([l, v]) => (
+                  <div key={l} className="flex-1 rounded-lg text-center py-2" style={{ background: v ? "#EAF3EC" : "#F6EDED" }}>
+                    <p className="text-[11px] f-body" style={{ color: C.inkSoft }}>{l}</p>
+                    {v ? <Check size={16} className="mx-auto mt-1" color={C.green} /> : <X size={16} className="mx-auto mt-1" color={C.red} />}
+                  </div>
+                ))}
+              </div>
+            </Card>
+            {mgr && (
+              <Card className="p-3 flex items-center justify-between">
+                <span className="text-xs f-body" style={{ color: C.inkSoft }}>বর্তমান মিল রেট</span>
+                <span className="f-mono font-bold text-sm" style={{ color: C.ink }}>{money(rateFor(data, mgr.id))}</span>
+              </Card>
+            )}
+          </div>
+        )}
+
+        {tab === "meals" && (
+          <div className="px-4 pt-4">
+            <Header title="আমার মিল" subtitle="সব মিলের রেকর্ড" />
+            {data.meals.filter((m) => m.borderId === border.id).length === 0 && <Empty text="এখনো কোনো মিল রেকর্ড নেই" />}
+            <div className="space-y-2">
+              {data.meals.filter((m) => m.borderId === border.id).sort((a, b) => (a.date < b.date ? 1 : -1)).map((m) => (
+                <Card key={m.id} className="p-3 flex items-center justify-between">
+                  <span className="f-body text-sm" style={{ color: C.ink }}>{bnDate(m.date)}</span>
+                  <div className="flex gap-1.5">
+                    {[["স", m.breakfast], ["দু", m.lunch], ["রা", m.dinner]].map(([l, v], i) => (
+                      <span key={i} className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] f-mono font-bold" style={{ background: v ? "#EAF3EC" : "#F6EDED", color: v ? C.green : C.red }}>{l}</span>
+                    ))}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "account" && (
+          <div className="px-4 pt-4">
+            <Header title="আমার হিসাব" />
+            <div className="space-y-2 mb-3">
+              {Object.values(totals.per).filter((p) => p.mealCount > 0 || p.paid > 0).map((p) => (
+                <Card key={p.manager.id} className="p-3">
+                  <div className="flex justify-between items-center mb-1">
+                    <span className="text-xs font-semibold f-body" style={{ color: C.brass }}>{p.manager.name} ({bnDate(p.manager.startDate)} – {p.manager.endDate ? bnDate(p.manager.endDate) : "বর্তমান"})</span>
+                    {p.manager.status === "active" ? <Stamp text="চলমান" color={C.green} /> : <Stamp text="আর্কাইভড" color={C.inkSoft} />}
+                  </div>
+                  <div className="grid grid-cols-2 gap-y-1 text-xs f-body" style={{ color: C.ink }}>
+                    <span>মিল: <b className="f-mono">{p.mealCount}</b></span>
+                    <span>রেট: <b className="f-mono">{money(p.rate)}</b></span>
+                    <span>খরচ: <b className="f-mono">{money(p.cost)}</b></span>
+                    <span>জমা: <b className="f-mono">{money(p.paid)}</b></span>
+                    <span className="col-span-2">{p.balance >= 0 ? "পাওনা" : "বাকি"}: <b className="f-mono" style={{ color: p.balance >= 0 ? C.green : C.red }}>{money(Math.abs(p.balance))}</b></span>
+                  </div>
+                </Card>
+              ))}
+            </div>
+            <Card className="p-4" style={{ background: C.ink }}>
+              <div className="flex justify-between text-sm f-body font-semibold" style={{ color: "#fff" }}>
+                <span>সর্বমোট {totals.balance >= 0 ? "পাওনা" : "বাকি"}</span>
+                <span className="f-mono">{money(Math.abs(totals.balance))}</span>
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {tab === "profile" && (
+          <div className="px-4 pt-4">
+            <Header title="প্রোফাইল" />
+            <Card className="p-4 mb-3">
+              <p className="f-body text-sm mb-1" style={{ color: C.ink }}><b>নাম:</b> {border.name}</p>
+              <p className="f-body text-sm mb-1" style={{ color: C.ink }}><b>মোবাইল:</b> {border.phone}</p>
+              <p className="f-body text-sm" style={{ color: C.ink }}><b>রুম:</b> {border.room}</p>
+            </Card>
+            <PinChanger onChange={changePin} />
+          </div>
+        )}
+      </div>
+
+      <div className="fixed bottom-0 left-0 right-0 z-10">
+        <div className="max-w-md mx-auto flex justify-around py-2 px-2" style={{ background: C.card, borderTop: `1.5px solid ${C.line}` }}>
+          {[["home", Home, "হোম"], ["meals", Utensils, "আমার মিল"], ["account", Wallet, "আমার হিসাব"], ["profile", Settings, "প্রোফাইল"]].map(([k, Icon, l]) => (
+            <button key={k} onClick={() => setTab(k)} className="flex flex-col items-center gap-0.5 px-2 py-1">
+              <Icon size={18} color={tab === k ? C.green : C.inkSoft} />
+              <span className="text-[10px] f-body font-semibold" style={{ color: tab === k ? C.green : C.inkSoft }}>{l}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </Shell>
+  );
+}
+
+function PinChanger({ onChange }) {
+  const [pin, setPin] = useState("");
+  const [msg, setMsg] = useState("");
+  return (
+    <Card className="p-4">
+      <p className="text-xs font-semibold f-body mb-2" style={{ color: C.inkSoft }}>PIN পরিবর্তন করুন</p>
+      <Field label="নতুন PIN" type="password" value={pin} onChange={(e) => setPin(e.target.value)} />
+      {msg && <p className="text-xs f-body mb-2" style={{ color: C.green }}>{msg}</p>}
+      <Btn onClick={() => { if (pin.length < 4) { setMsg(""); return; } onChange(pin); setPin(""); setMsg("PIN পরিবর্তন হয়েছে ✓"); }}>সংরক্ষণ করুন</Btn>
+    </Card>
+  );
+}
+
+/* ================= MANAGER APP ================= */
+function ManagerApp({ data, persist, audit, manager, onLogout }) {
+  const [tab, setTab] = useState("dashboard");
+  const readOnly = manager.status !== "active";
+  const isLocked = (dateStr) => data.lockedMonths.includes(monthKey(dateStr));
+
+  const tabs = [
+    { key: "dashboard", label: "হোম", icon: Home },
+    { key: "borders", label: "বর্ডার", icon: Users },
+    { key: "market", label: "বাজার", icon: ShoppingCart },
+    { key: "meal", label: "মিল", icon: Utensils },
+    { key: "payment", label: "জমা", icon: Wallet },
+    { key: "report", label: "রিপোর্ট", icon: FileText },
+    { key: "history", label: "History", icon: HistoryIcon },
+  ];
+
+  const activeBorders = data.borders.filter((b) => b.status === "active");
+  const todaysMarkets = data.markets.filter((m) => m.date === todayStr() && m.managerId === manager.id);
+  const todaysMealTotal = totalMealsCount(data.meals.filter((m) => m.date === todayStr() && m.managerId === manager.id));
+  const rate = rateFor(data, manager.id);
+  const totalBaki = activeBorders.reduce((s, b) => { const t = borderTotals(data, b.id); return s + (t.balance < 0 ? -t.balance : 0); }, 0);
+  const totalPaona = activeBorders.reduce((s, b) => { const t = borderTotals(data, b.id); return s + (t.balance > 0 ? t.balance : 0); }, 0);
+
+  return (
+    <Shell roleLabel={readOnly ? "Previous Manager (Read Only)" : "Manager"} name={manager.name} onLogout={onLogout}>
+      {readOnly && (
+        <div className="mx-4 mt-3 p-2.5 rounded-lg text-xs f-body font-semibold flex items-center gap-2" style={{ background: "#F6EDED", color: C.red }}>
+          <Lock size={13} /> এটি আপনার পূর্ববর্তী মেয়াদের হিসাব — শুধু দেখা যাবে, পরিবর্তন করা যাবে না।
+        </div>
+      )}
+      <div className="mt-3">
+        <TabStrip tabs={tabs} active={tab} onChange={setTab} />
+      </div>
+
+      <div className="px-4 pb-24">
+        {tab === "dashboard" && (
+          <div>
+            <div className="grid grid-cols-2 gap-3 mb-3">
+              <StatCard icon={Users} label="মোট Border" value={data.borders.filter((b) => b.status === "active").length} />
+              <StatCard icon={ShoppingCart} label="আজকের বাজার" value={money(totalMarketAmt(todaysMarkets))} />
+              <StatCard icon={Utensils} label="আজকের মোট মিল" value={todaysMealTotal} />
+              <StatCard icon={Wallet} label="বর্তমান মিল রেট" value={money(rate)} />
+              <StatCard icon={Check} label="মোট পাওনা" value={money(totalPaona)} color={C.green} />
+              <StatCard icon={X} label="মোট বাকি" value={money(totalBaki)} color={C.red} />
+            </div>
+            <p className="text-xs font-semibold f-body mb-2" style={{ color: C.inkSoft }}>দ্রুত কাজ</p>
+            <div className="grid grid-cols-3 gap-2">
+              {[["borders", Users, "Border"], ["market", ShoppingCart, "বাজার"], ["meal", Utensils, "মিল"], ["payment", Wallet, "জমা"], ["report", FileText, "রিপোর্ট"], ["history", HistoryIcon, "History"]].map(([k, Icon, l]) => (
+                <button key={k} onClick={() => setTab(k)}>
+                  <Card className="p-3 flex flex-col items-center gap-1">
+                    <Icon size={18} color={C.brass} />
+                    <span className="text-[11px] f-body font-semibold" style={{ color: C.ink }}>{l}</span>
+                  </Card>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "borders" && <BorderManagement data={data} persist={persist} audit={audit} actor={manager.name} readOnly={readOnly} canDelete={false} />}
+        {tab === "market" && <MarketTab data={data} persist={persist} audit={audit} actor={manager} readOnly={readOnly} isLocked={isLocked} />}
+        {tab === "meal" && <MealTab data={data} persist={persist} audit={audit} actor={manager} readOnly={readOnly} isLocked={isLocked} activeBorders={activeBorders} />}
+        {tab === "payment" && <PaymentTab data={data} persist={persist} audit={audit} actor={manager} readOnly={readOnly} isLocked={isLocked} activeBorders={activeBorders} />}
+        {tab === "report" && <ReportTab data={data} manager={manager} readOnly={readOnly} isLocked={isLocked} persist={persist} audit={audit} actor={manager.name} />}
+        {tab === "history" && <ManagerHistoryTab data={data} />}
+      </div>
+    </Shell>
+  );
+}
+
+/* ---- shared: Border management (used by Manager + Admin) ---- */
+function BorderManagement({ data, persist, audit, actor, readOnly, canDelete }) {
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [editing, setEditing] = useState(null);
+
+  const list = data.borders.filter((b) => {
+    if (filter !== "all" && b.status !== filter) return false;
+    if (q && !(b.name.includes(q) || b.phone.includes(q) || b.room.includes(q))) return false;
+    return true;
+  });
+
+  function updateStatus(b, status) {
+    const next = { ...data, borders: data.borders.map((x) => (x.id === b.id ? { ...x, status } : x)) };
+    persist(audit(next, actor, `Border ${status}`, b.name));
+  }
+  function saveEdit(form) {
+    const next = { ...data, borders: data.borders.map((x) => (x.id === form.id ? form : x)) };
+    persist(audit(next, actor, "Border তথ্য সম্পাদনা", form.name));
+    setEditing(null);
+  }
+  function del(b) {
+    const next = { ...data, borders: data.borders.filter((x) => x.id !== b.id) };
+    persist(audit(next, actor, "Border মুছে ফেলা হয়েছে", b.name));
+  }
+
+  const statusMeta = { pending: [C.amber, "Pending"], active: [C.green, "Active"], inactive: [C.inkSoft, "Inactive"], rejected: [C.red, "Rejected"] };
+
+  return (
+    <div>
+      <Header title="Border তালিকা" />
+      <div className="flex gap-2 mb-3">
+        <div className="flex-1 flex items-center gap-2 px-3 rounded-lg" style={{ background: "#fff", border: `1.5px solid ${C.line}` }}>
+          <Search size={14} color={C.inkSoft} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="নাম / মোবাইল / রুম" className="w-full py-2 text-sm outline-none f-body" />
+        </div>
+      </div>
+      <div className="flex gap-1.5 mb-3 overflow-x-auto scrollbar-none">
+        {["all", "pending", "active", "inactive", "rejected"].map((f) => (
+          <button key={f} onClick={() => setFilter(f)} className="px-2.5 py-1 rounded-full text-[11px] font-semibold f-body whitespace-nowrap" style={filter === f ? { background: C.ink, color: "#fff" } : { background: "#fff", border: `1px solid ${C.line}`, color: C.inkSoft }}>
+            {f === "all" ? "সব" : statusMeta[f][1]}
+          </button>
+        ))}
+      </div>
+      {list.length === 0 && <Empty text="কোনো Border পাওয়া যায়নি" />}
+      <div className="space-y-2">
+        {list.map((b) => (
+          <Card key={b.id} className="p-3">
+            {editing === b.id ? (
+              <InlineBorderEdit border={b} onCancel={() => setEditing(null)} onSave={saveEdit} />
+            ) : (
+              <>
+                <div className="flex justify-between items-start">
+                  <div>
+                    <p className="f-body text-sm font-semibold" style={{ color: C.ink }}>{b.name}</p>
+                    <p className="text-[11px] f-body" style={{ color: C.inkSoft }}>রুম {b.room} · {b.phone}</p>
+                  </div>
+                  <Stamp text={statusMeta[b.status][1]} color={statusMeta[b.status][0]} />
+                </div>
+                {!readOnly && (
+                  <div className="flex gap-1.5 mt-2 flex-wrap">
+                    {b.status === "pending" && (<>
+                      <Btn variant="primary" className="!py-1.5 !px-2.5 text-xs" onClick={() => updateStatus(b, "active")}><Check size={13} />অনুমোদন</Btn>
+                      <Btn variant="danger" className="!py-1.5 !px-2.5 text-xs" onClick={() => updateStatus(b, "rejected")}><X size={13} />বাতিল</Btn>
+                    </>)}
+                    {b.status === "active" && <Btn variant="ghost" className="!py-1.5 !px-2.5 text-xs" onClick={() => updateStatus(b, "inactive")}>নিষ্ক্রিয় করুন</Btn>}
+                    {b.status === "inactive" && <Btn variant="primary" className="!py-1.5 !px-2.5 text-xs" onClick={() => updateStatus(b, "active")}>সক্রিয় করুন</Btn>}
+                    <Btn variant="ghost" className="!py-1.5 !px-2.5 text-xs" onClick={() => setEditing(b.id)}><Edit2 size={13} />Edit</Btn>
+                    {canDelete && <Btn variant="danger" className="!py-1.5 !px-2.5 text-xs" onClick={() => del(b)}><Trash2 size={13} />Delete</Btn>}
+                  </div>
+                )}
+              </>
+            )}
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+function InlineBorderEdit({ border, onCancel, onSave }) {
+  const [f, setF] = useState({ ...border });
+  return (
+    <div>
+      <Field label="নাম" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+      <Field label="মোবাইল" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+      <Field label="রুম" value={f.room} onChange={(e) => setF({ ...f, room: e.target.value })} />
+      <div className="flex gap-2">
+        <Btn className="flex-1" onClick={() => onSave(f)}>সংরক্ষণ</Btn>
+        <Btn variant="ghost" className="flex-1" onClick={onCancel}>বাতিল</Btn>
+      </div>
+    </div>
+  );
+}
+
+/* ---- Market tab ---- */
+function MarketTab({ data, persist, audit, actor, readOnly, isLocked }) {
+  const managerId = actor.status === "active" ? actor.id : actor.id;
+  const [form, setForm] = useState({ date: todayStr(), item: "", quantity: "", amount: "", note: "" });
+  const [range, setRange] = useState("today");
+  const [editingId, setEditingId] = useState(null);
+
+  const list = mgrMarkets(data, actor.id).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const now = new Date();
+  const weekAgo = new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10);
+  const filtered = list.filter((m) => {
+    if (range === "today") return m.date === todayStr();
+    if (range === "week") return m.date >= weekAgo;
+    if (range === "month") return monthKey(m.date) === monthKeyNow();
+    return true;
+  });
+
+  function add() {
+    if (!form.item || !form.amount) return;
+    if (isLocked(form.date)) return;
+    const entry = { id: genId("mk"), date: form.date, item: form.item, quantity: form.quantity, amount: Number(form.amount), addedBy: actor.name, managerId: actor.id, note: form.note };
+    const next = { ...data, markets: [...data.markets, entry] };
+    persist(audit(next, actor.name, "বাজার যোগ", `${form.item} - ${money(form.amount)}`));
+    setForm({ date: todayStr(), item: "", quantity: "", amount: "", note: "" });
+  }
+  function del(m) {
+    if (isLocked(m.date)) return;
+    const next = { ...data, markets: data.markets.filter((x) => x.id !== m.id) };
+    persist(audit(next, actor.name, "বাজার এন্ট্রি মুছে ফেলা হয়েছে", m.item));
+  }
+
+  return (
+    <div>
+      <Header title="দৈনিক বাজার" />
+      {!readOnly && (
+        <Card className="p-4 mb-4" style={{ borderLeft: `4px solid ${C.brass}` }}>
+          <Field label="তারিখ" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+          <Field label="পণ্যের নাম" value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })} placeholder="যেমন: চাল" />
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="পরিমাণ" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} placeholder="যেমন: ৫ কেজি" />
+            <Field label="টাকা" type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="0" />
+          </div>
+          <Field label="মন্তব্য (ঐচ্ছিক)" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+          {isLocked(form.date) ? <p className="text-xs f-body mb-2 flex items-center gap-1" style={{ color: C.red }}><Lock size={12} />এই মাসের হিসাব Lock করা আছে</p> :
+            <Btn className="w-full" onClick={add}><Plus size={15} />বাজার যোগ করুন</Btn>}
+        </Card>
+      )}
+      <div className="flex gap-1.5 mb-3">
+        {[["today", "আজ"], ["week", "সপ্তাহ"], ["month", "মাস"], ["all", "সব"]].map(([k, l]) => (
+          <button key={k} onClick={() => setRange(k)} className="px-2.5 py-1 rounded-full text-[11px] font-semibold f-body" style={range === k ? { background: C.ink, color: "#fff" } : { background: "#fff", border: `1px solid ${C.line}`, color: C.inkSoft }}>{l}</button>
+        ))}
+      </div>
+      <Card className="p-3 mb-3 flex justify-between items-center" style={{ background: C.ink }}>
+        <span className="text-xs f-body font-semibold" style={{ color: "#fff" }}>মোট বাজার</span>
+        <span className="f-mono font-bold" style={{ color: "#fff" }}>{money(totalMarketAmt(filtered))}</span>
+      </Card>
+      {filtered.length === 0 && <Empty text="কোনো বাজার এন্ট্রি নেই" />}
+      <div className="space-y-2">
+        {filtered.map((m) => (
+          <Card key={m.id} className="p-3 flex justify-between items-center">
+            <div>
+              <p className="f-body text-sm font-semibold" style={{ color: C.ink }}>{m.item} {m.quantity && `(${m.quantity})`}</p>
+              <p className="text-[11px] f-body" style={{ color: C.inkSoft }}>{bnDate(m.date)} · {m.addedBy}{m.note ? ` · ${m.note}` : ""}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="f-mono font-bold text-sm" style={{ color: C.ink }}>{money(m.amount)}</span>
+              {!readOnly && !isLocked(m.date) && <button onClick={() => del(m)}><Trash2 size={14} color={C.red} /></button>}
+            </div>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---- Meal tab (grid entry) ---- */
+function MealTab({ data, persist, audit, actor, readOnly, isLocked, activeBorders }) {
+  const [date, setDate] = useState(todayStr());
+  const existing = {};
+  data.meals.filter((m) => m.date === date && m.managerId === actor.id).forEach((m) => (existing[m.borderId] = m));
+  const [grid, setGrid] = useState(() => {
+    const g = {};
+    activeBorders.forEach((b) => { const e = existing[b.id]; g[b.id] = e ? { breakfast: !!e.breakfast, lunch: !!e.lunch, dinner: !!e.dinner } : { breakfast: false, lunch: false, dinner: false }; });
+    return g;
+  });
+
+  useEffect(() => {
+    const g = {};
+    const ex = {};
+    data.meals.filter((m) => m.date === date && m.managerId === actor.id).forEach((m) => (ex[m.borderId] = m));
+    activeBorders.forEach((b) => { const e = ex[b.id]; g[b.id] = e ? { breakfast: !!e.breakfast, lunch: !!e.lunch, dinner: !!e.dinner } : { breakfast: false, lunch: false, dinner: false }; });
+    setGrid(g);
+    // eslint-disable-next-line
+  }, [date]);
+
+  function toggle(bid, meal) {
+    if (readOnly || isLocked(date)) return;
+    setGrid((g) => ({ ...g, [bid]: { ...g[bid], [meal]: !g[bid][meal] } }));
+  }
+  function save() {
+    if (readOnly || isLocked(date)) return;
+    let meals = [...data.meals];
+    activeBorders.forEach((b) => {
+      const v = grid[b.id];
+      const idx = meals.findIndex((m) => m.borderId === b.id && m.date === date && m.managerId === actor.id);
+      const rec = { id: idx >= 0 ? meals[idx].id : genId("ml"), borderId: b.id, date, breakfast: v.breakfast ? 1 : 0, lunch: v.lunch ? 1 : 0, dinner: v.dinner ? 1 : 0, managerId: actor.id };
+      if (idx >= 0) meals[idx] = rec; else meals.push(rec);
+    });
+    const next = { ...data, meals };
+    persist(audit(next, actor.name, "মিল হালনাগাদ", bnDate(date)));
+  }
+
+  return (
+    <div>
+      <Header title="দৈনিক মিল" />
+      <Field label="তারিখ নির্বাচন করুন" type="date" value={date} onChange={(e) => setDate(e.target.value)} max={todayStr()} />
+      {isLocked(date) && <p className="text-xs f-body mb-3 flex items-center gap-1" style={{ color: C.red }}><Lock size={12} />এই মাসের হিসাব Lock করা আছে</p>}
+      {activeBorders.length === 0 && <Empty text="কোনো Active Border নেই" />}
+      <div className="space-y-2 mb-3">
+        {activeBorders.map((b) => (
+          <Card key={b.id} className="p-3 flex items-center justify-between">
+            <div>
+              <p className="f-body text-sm font-semibold" style={{ color: C.ink }}>{b.name}</p>
+              <p className="text-[11px] f-body" style={{ color: C.inkSoft }}>রুম {b.room}</p>
+            </div>
+            <div className="flex gap-1.5">
+              {[["breakfast", "স"], ["lunch", "দু"], ["dinner", "রা"]].map(([k, l]) => (
+                <button key={k} onClick={() => toggle(b.id, k)} disabled={readOnly || isLocked(date)}
+                  className="w-9 h-9 rounded-lg flex items-center justify-center text-xs f-mono font-bold"
+                  style={grid[b.id] && grid[b.id][k] ? { background: C.green, color: "#fff" } : { background: "#F1F0E8", color: C.inkSoft, border: `1px solid ${C.line}` }}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </Card>
+        ))}
+      </div>
+      {!readOnly && !isLocked(date) && activeBorders.length > 0 && <Btn className="w-full" onClick={save}><Check size={16} />মিল সংরক্ষণ করুন</Btn>}
+    </div>
+  );
+}
+
+/* ---- Payment tab ---- */
+function PaymentTab({ data, persist, audit, actor, readOnly, isLocked, activeBorders }) {
+  const [form, setForm] = useState({ borderId: activeBorders[0]?.id || "", date: todayStr(), amount: "", method: "Cash", note: "" });
+  const list = data.payments.filter((p) => p.managerId === actor.id).sort((a, b) => (a.date < b.date ? 1 : -1));
+
+  function add() {
+    if (!form.borderId || !form.amount || isLocked(form.date)) return;
+    const entry = { id: genId("pm"), borderId: form.borderId, date: form.date, amount: Number(form.amount), method: form.method, note: form.note, addedBy: actor.name, managerId: actor.id };
+    const next = { ...data, payments: [...data.payments, entry] };
+    const b = data.borders.find((x) => x.id === form.borderId);
+    persist(audit(next, actor.name, "টাকা জমা যোগ", `${b?.name} - ${money(form.amount)}`));
+    setForm({ ...form, amount: "", note: "" });
+  }
+  function del(p) {
+    if (isLocked(p.date)) return;
+    const next = { ...data, payments: data.payments.filter((x) => x.id !== p.id) };
+    persist(audit(next, actor.name, "জমা এন্ট্রি মুছে ফেলা হয়েছে", ""));
+  }
+  const nameOf = (id) => data.borders.find((b) => b.id === id)?.name || "?";
+
+  return (
+    <div>
+      <Header title="টাকা জমা" />
+      {!readOnly && (
+        <Card className="p-4 mb-4" style={{ borderLeft: `4px solid ${C.brass}` }}>
+          <Select label="Border নির্বাচন করুন" value={form.borderId} onChange={(e) => setForm({ ...form, borderId: e.target.value })}>
+            {activeBorders.map((b) => <option key={b.id} value={b.id}>{b.name} (রুম {b.room})</option>)}
+          </Select>
+          <Field label="তারিখ" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+          <Field label="টাকা" type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="0" />
+          <Select label="Payment Method" value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>
+            {["Cash", "বিকাশ", "নগদ", "রকেট", "অন্যান্য"].map((m) => <option key={m}>{m}</option>)}
+          </Select>
+          <Field label="Reference/Note (ঐচ্ছিক)" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+          {isLocked(form.date) ? <p className="text-xs f-body mb-2 flex items-center gap-1" style={{ color: C.red }}><Lock size={12} />এই মাসের হিসাব Lock করা আছে</p> :
+            <Btn className="w-full" onClick={add}><Plus size={15} />জমা যোগ করুন</Btn>}
+        </Card>
+      )}
+      {list.length === 0 && <Empty text="কোনো জমা এন্ট্রি নেই" />}
+      <div className="space-y-2">
+        {list.map((p) => (
+          <Card key={p.id} className="p-3 flex justify-between items-center">
+            <div>
+              <p className="f-body text-sm font-semibold" style={{ color: C.ink }}>{nameOf(p.borderId)}</p>
+              <p className="text-[11px] f-body" style={{ color: C.inkSoft }}>{bnDate(p.date)} · {p.method}{p.note ? ` · ${p.note}` : ""}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="f-mono font-bold text-sm" style={{ color: C.green }}>{money(p.amount)}</span>
+              {!readOnly && !isLocked(p.date) && <button onClick={() => del(p)}><Trash2 size={14} color={C.red} /></button>}
+            </div>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---- Report tab ---- */
+function ReportTab({ data, manager, readOnly, isLocked, persist, audit, actor }) {
+  const borders = data.borders.filter((b) => b.status !== "rejected");
+  const mk = monthKeyNow();
+  const locked = data.lockedMonths.includes(mk);
+
+  function lockMonth() {
+    const next = { ...data, lockedMonths: [...new Set([...data.lockedMonths, mk])] };
+    persist(audit(next, actor, "মাসের হিসাব Lock", mk));
+  }
+
+  return (
+    <div id="print-report">
+      <Header title="রিপোর্ট" subtitle={`মেয়াদ: ${bnDate(manager.startDate)} – বর্তমান`}
+        right={<button onClick={() => window.print()} className="p-2 rounded-full" style={{ background: "#fff", border: `1px solid ${C.line}` }}><Printer size={14} color={C.ink} /></button>} />
+      <div className="space-y-2 mb-4">
+        {borders.map((b) => {
+          const t = borderTotals(data, b.id);
+          const p = t.per[manager.id];
+          if (!p) return null;
+          return (
+            <Card key={b.id} className="p-3">
+              <p className="f-body text-sm font-semibold mb-1" style={{ color: C.ink }}>{b.name} <span className="text-[11px] font-normal" style={{ color: C.inkSoft }}>(রুম {b.room})</span></p>
+              <div className="grid grid-cols-4 gap-1 text-[11px] f-body text-center">
+                <div><p style={{ color: C.inkSoft }}>মিল</p><p className="f-mono font-bold">{p.mealCount}</p></div>
+                <div><p style={{ color: C.inkSoft }}>খরচ</p><p className="f-mono font-bold">{money(p.cost)}</p></div>
+                <div><p style={{ color: C.inkSoft }}>জমা</p><p className="f-mono font-bold">{money(p.paid)}</p></div>
+                <div><p style={{ color: C.inkSoft }}>{p.balance >= 0 ? "পাওনা" : "বাকি"}</p><p className="f-mono font-bold" style={{ color: p.balance >= 0 ? C.green : C.red }}>{money(Math.abs(p.balance))}</p></div>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+      {!readOnly && (
+        <Btn className="w-full" variant={locked ? "ghost" : "brass"} disabled={locked} onClick={lockMonth}>
+          {locked ? <><Lock size={15} />এই মাস Lock করা আছে</> : <><Lock size={15} />মাসের হিসাব বন্ধ করুন</>}
+        </Btn>
+      )}
+    </div>
+  );
+}
+
+function ManagerHistoryTab({ data }) {
+  return (
+    <div>
+      <Header title="Manager History" />
+      <div className="space-y-2">
+        {data.managers.slice().sort((a, b) => (a.startDate < b.startDate ? 1 : -1)).map((m) => {
+          const mk = totalMarketAmt(mgrMarkets(data, m.id));
+          const ml = totalMealsCount(mgrMeals(data, m.id));
+          return (
+            <Card key={m.id} className="p-3">
+              <div className="flex justify-between items-center mb-1">
+                <p className="f-body text-sm font-semibold" style={{ color: C.ink }}>{m.name}</p>
+                <Stamp text={m.status === "active" ? "Active" : m.status === "archived" ? "Archived" : "Inactive"} color={m.status === "active" ? C.green : m.status === "archived" ? C.inkSoft : C.amber} />
+              </div>
+              <p className="text-[11px] f-body mb-1" style={{ color: C.inkSoft }}>{bnDate(m.startDate)} – {m.endDate ? bnDate(m.endDate) : "বর্তমান"}</p>
+              <div className="flex gap-4 text-xs f-body">
+                <span>মোট বাজার: <b className="f-mono">{money(mk)}</b></span>
+                <span>মোট মিল: <b className="f-mono">{ml}</b></span>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ================= SUPER ADMIN APP ================= */
+function SuperAdminApp({ data, persist, audit, onLogout }) {
+  const [tab, setTab] = useState("dashboard");
+  const tabs = [
+    { key: "dashboard", label: "হোম", icon: Home },
+    { key: "managers", label: "Managers", icon: Wallet },
+    { key: "borders", label: "Borders", icon: Users },
+    { key: "history", label: "History", icon: HistoryIcon },
+    { key: "audit", label: "Audit Log", icon: ClipboardList },
+    { key: "settings", label: "Settings", icon: Settings },
+  ];
+  const mgr = activeManager(data);
+  const totalBaki = data.borders.filter(b=>b.status!=="rejected").reduce((s, b) => { const t = borderTotals(data, b.id); return s + (t.balance < 0 ? -t.balance : 0); }, 0);
+  const totalPaona = data.borders.filter(b=>b.status!=="rejected").reduce((s, b) => { const t = borderTotals(data, b.id); return s + (t.balance > 0 ? t.balance : 0); }, 0);
+
+  return (
+    <Shell roleLabel="Super Admin" name={data.superAdmin.name} onLogout={onLogout}>
+      <div className="mt-3">
+        <TabStrip tabs={tabs} active={tab} onChange={setTab} />
+      </div>
+      <div className="px-4 pb-10">
+        {tab === "dashboard" && (
+          <div>
+            <div className="grid grid-cols-2 gap-3 mb-3">
+              <StatCard icon={Users} label="মোট Border" value={data.borders.filter(b=>b.status==="active").length} />
+              <StatCard icon={Wallet} label="বর্তমান Manager" value={mgr ? mgr.name : "নেই"} />
+              <StatCard icon={ShoppingCart} label="সর্বমোট বাজার" value={money(totalMarketAmt(data.markets))} />
+              <StatCard icon={Utensils} label="সর্বমোট মিল" value={totalMealsCount(data.meals)} />
+              <StatCard icon={Check} label="মোট পাওনা" value={money(totalPaona)} color={C.green} />
+              <StatCard icon={X} label="মোট বাকি" value={money(totalBaki)} color={C.red} />
+            </div>
+          </div>
+        )}
+        {tab === "managers" && <ManagerManagement data={data} persist={persist} audit={audit} actor={data.superAdmin.name} />}
+        {tab === "borders" && <BorderManagement data={data} persist={persist} audit={audit} actor={data.superAdmin.name} readOnly={false} canDelete={true} />}
+        {tab === "history" && <ManagerHistoryTab data={data} />}
+        {tab === "audit" && <AuditLogTab data={data} />}
+        {tab === "settings" && <AdminSettings data={data} persist={persist} audit={audit} />}
+      </div>
+    </Shell>
+  );
+}
+
+function ManagerManagement({ data, persist, audit, actor }) {
+  const [form, setForm] = useState({ name: "", phone: "", managerId: "", pin: "" });
+  const [error, setError] = useState("");
+  const active = activeManager(data);
+
+  function create() {
+    if (!form.name || !form.managerId || form.pin.length < 4) { setError("সব ঘর পূরণ করুন, PIN কমপক্ষে ৪ ডিজিট।"); return; }
+    if (data.managers.some((m) => m.managerId === form.managerId)) { setError("এই Manager ID ইতিমধ্যে ব্যবহৃত হয়েছে।"); return; }
+    const m = { id: genId("mg"), name: form.name, phone: form.phone, managerId: form.managerId, pin: form.pin, status: active ? "inactive" : "active", startDate: active ? null : todayStr(), endDate: null };
+    const next = { ...data, managers: [...data.managers, m] };
+    persist(audit(next, actor, "নতুন Manager তৈরি", form.name));
+    setForm({ name: "", phone: "", managerId: "", pin: "" });
+    setError("");
+  }
+  function startPeriod(m) {
+    let managers = data.managers.map((x) => {
+      if (x.status === "active") return { ...x, status: "archived", endDate: todayStr() };
+      if (x.id === m.id) return { ...x, status: "active", startDate: todayStr(), endDate: null };
+      return x;
+    });
+    const next = { ...data, managers };
+    persist(audit(next, actor, "নতুন Manager মেয়াদ শুরু", m.name));
+  }
+  function toggleActive(m) {
+    const next = { ...data, managers: data.managers.map((x) => (x.id === m.id ? { ...x, status: x.status === "inactive" ? "inactive" : x.status } : x)) };
+    // simple deactivate for non-active managers only
+    if (m.status === "inactive") return;
+    persist(next);
+  }
+  function setInactive(m) {
+    if (m.status === "active") return;
+    const next = { ...data, managers: data.managers.map((x) => (x.id === m.id ? { ...x, status: "inactive" } : x)) };
+    persist(audit(next, actor, "Manager নিষ্ক্রিয় করা হয়েছে", m.name));
+  }
+
+  return (
+    <div>
+      <Header title="Manager Management" />
+      <Card className="p-4 mb-4" style={{ borderLeft: `4px solid ${C.brass}` }}>
+        <p className="text-xs font-semibold f-body mb-2" style={{ color: C.inkSoft }}>নতুন Manager তৈরি করুন</p>
+        <Field label="নাম" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <Field label="মোবাইল" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+        <Field label="Manager ID" value={form.managerId} onChange={(e) => setForm({ ...form, managerId: e.target.value })} placeholder="যেমন: mgr02" />
+        <Field label="PIN" type="password" value={form.pin} onChange={(e) => setForm({ ...form, pin: e.target.value })} />
+        {error && <p className="text-xs f-body mb-2" style={{ color: C.red }}>{error}</p>}
+        <Btn className="w-full" onClick={create}><UserPlus size={15} />Manager তৈরি করুন</Btn>
+      </Card>
+      <div className="space-y-2">
+        {data.managers.slice().sort((a,b)=> (a.status==="active"?-1:1)).map((m) => (
+          <Card key={m.id} className="p-3">
+            <div className="flex justify-between items-center mb-1">
+              <div>
+                <p className="f-body text-sm font-semibold" style={{ color: C.ink }}>{m.name}</p>
+                <p className="text-[11px] f-body" style={{ color: C.inkSoft }}>ID: {m.managerId}{m.startDate ? ` · ${bnDate(m.startDate)} থেকে` : ""}</p>
+              </div>
+              <Stamp text={m.status === "active" ? "Active" : m.status === "archived" ? "Archived" : "Inactive"} color={m.status === "active" ? C.green : m.status === "archived" ? C.inkSoft : C.amber} />
+            </div>
+            {m.status !== "active" && (
+              <div className="flex gap-2 mt-2">
+                <Btn className="!py-1.5 !px-2.5 text-xs" onClick={() => startPeriod(m)}><Check size={13} />এই মেয়াদ শুরু করুন</Btn>
+                {m.status !== "inactive" && <Btn variant="ghost" className="!py-1.5 !px-2.5 text-xs" onClick={() => setInactive(m)}>নিষ্ক্রিয় করুন</Btn>}
+              </div>
+            )}
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AuditLogTab({ data }) {
+  return (
+    <div>
+      <Header title="Audit Log" subtitle="সাম্প্রতিক পরিবর্তনসমূহ" />
+      {data.auditLogs.length === 0 && <Empty text="এখনো কোনো লগ নেই" />}
+      <div className="space-y-2">
+        {data.auditLogs.map((l) => (
+          <Card key={l.id} className="p-3">
+            <p className="f-body text-sm" style={{ color: C.ink }}><b>{l.user}</b> — {l.action}</p>
+            {l.detail && <p className="text-[11px] f-body" style={{ color: C.inkSoft }}>{l.detail}</p>}
+            <p className="text-[10px] f-mono mt-1" style={{ color: C.line, color: C.inkSoft }}>{new Date(l.ts).toLocaleString("bn-BD")}</p>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AdminSettings({ data, persist, audit }) {
+  const [pin, setPin] = useState("");
+  const [msg, setMsg] = useState("");
+  function changePin() {
+    if (pin.length < 4) return;
+    const next = { ...data, superAdmin: { ...data.superAdmin, pin } };
+    persist(audit(next, data.superAdmin.name, "Admin PIN পরিবর্তন", ""));
+    setPin(""); setMsg("PIN পরিবর্তন হয়েছে ✓");
+  }
+  function backup() {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = `mess-backup-${todayStr()}.json`; a.click();
+    URL.revokeObjectURL(url);
+  }
+  function restore(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        persist(audit(parsed, data.superAdmin.name, "ব্যাকআপ থেকে Restore", file.name));
+        setMsg("ডাটা Restore সম্পন্ন হয়েছে ✓");
+      } catch { setMsg("ফাইলটি সঠিক নয়।"); }
+    };
+    reader.readAsText(file);
+  }
+  function unlockAll() {
+    const next = { ...data, lockedMonths: [] };
+    persist(audit(next, data.superAdmin.name, "সব মাসের Lock খোলা হয়েছে", ""));
+    setMsg("সব Lock খোলা হয়েছে ✓");
+  }
+  return (
+    <div>
+      <Header title="Settings" />
+      <Card className="p-4 mb-3">
+        <p className="text-xs font-semibold f-body mb-2" style={{ color: C.inkSoft }}>Admin PIN পরিবর্তন</p>
+        <Field label="নতুন PIN" type="password" value={pin} onChange={(e) => setPin(e.target.value)} />
+        <Btn onClick={changePin}>সংরক্ষণ করুন</Btn>
+      </Card>
+      <Card className="p-4 mb-3">
+        <p className="text-xs font-semibold f-body mb-2" style={{ color: C.inkSoft }}>Backup / Restore</p>
+        <div className="flex gap-2 mb-2">
+          <Btn variant="brass" className="flex-1" onClick={backup}><Download size={14} />Backup</Btn>
+          <label className="flex-1">
+            <div className="px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 f-body" style={{ border: `1.5px solid ${C.line}`, color: C.ink }}>
+              <Upload size={14} />Restore
+            </div>
+            <input type="file" accept="application/json" onChange={restore} className="hidden" />
+          </label>
+        </div>
+      </Card>
+      <Card className="p-4 mb-3">
+        <p className="text-xs font-semibold f-body mb-2" style={{ color: C.inkSoft }}>Lock ব্যবস্থাপনা</p>
+        <Btn variant="ghost" className="w-full" onClick={unlockAll}><Unlock size={14} />সব মাসের Lock খুলুন</Btn>
+      </Card>
+      {msg && <p className="text-xs f-body text-center" style={{ color: C.green }}>{msg}</p>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<MessApp />);
+
+</script>
+</body>
+</html>
